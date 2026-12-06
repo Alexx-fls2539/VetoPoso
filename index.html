@@ -1,136 +1,159 @@
 <!doctype html>
 <html lang="fr">
 <head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<meta name="theme-color" content="#17635d">
-<title>VétoPoso</title>
-<link rel="stylesheet" href="./style.css">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="theme-color" content="#0f766e">
+  <meta name="description" content="VétoPoso — fiches de médicaments vétérinaires et calculateur de dose en mg.">
+  <title>VétoPoso — Application vétérinaire</title>
+  <link rel="stylesheet" href="./style.css">
+  <script src="./medicaments.js" defer></script>
+  <script src="./app.js" defer></script>
 </head>
 <body>
-<header><div class="wrap"><p class="eyebrow">RÉPERTOIRE VÉTÉRINAIRE</p><h1>VétoPoso</h1></div></header>
-<main class="wrap">
-<p class="notice" id="notice" role="status" hidden></p>
-<noscript><p>JavaScript est nécessaire pour afficher les fiches et le calculateur.</p></noscript>
-<section id="home" aria-labelledby="home-title">
-<h2 id="home-title" tabindex="-1">Médicaments</h2>
-<div class="card fields"><div><label for="search">Rechercher</label><input id="search" type="search" placeholder="Molécule ou nom commercial" autocomplete="off"></div><div><label for="species">Espèce</label><select id="species"></select></div></div>
-<div id="matches"><h2>Fiches</h2><p id="count" role="status"></p><div id="results" class="stack"></div></div>
-<h2>Sections thérapeutiques</h2><div class="tiles" id="categories"></div>
-</section>
-<section id="calculator" aria-labelledby="calc-title" hidden>
-<h2 id="calc-title" tabindex="-1">Calculateur de dose</h2>
-<p>Calcule à partir du protocole sélectionné ; ne choisit pas de traitement.</p>
-<form id="calc" class="card stack" novalidate>
-<div><label for="product">Présentation</label><select id="product"></select></div>
-<div><label for="protocol">Protocole : espèce, indication et voie</label><select id="protocol"></select></div>
-<div id="summary"></div>
-<div><label for="weight">Poids (kg)</label><input id="weight" type="text" inputmode="decimal" maxlength="24" autocomplete="off" placeholder="Ex. : 12,5"></div>
-<button class="primary" id="submit" type="submit">Calculer</button>
-<output id="answer" aria-live="polite"></output>
-</form>
-</section>
-</main>
-<nav aria-label="Navigation principale"><button type="button" id="nav-home" aria-current="page">▤ Médicaments</button><button type="button" id="nav-calculator">▦ Calculateur</button></nav>
-<dialog id="detail" aria-labelledby="detail-title"><div class="wrap detail"><button type="button" id="close">← Retour</button><article id="detail-content"></article></div></dialog>
-<script src="./medicaments.js"></script>
-<script>
-'use strict';
-const $ = id => document.getElementById(id);
-const make = (tag, text, cls) => {const e=document.createElement(tag); if(text!==undefined)e.textContent=text; if(cls)e.className=cls; return e;};
-const button = (text, fn, cls) => {const b=make('button',text,cls);b.type='button';b.addEventListener('click',fn);return b;};
-const clean = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().trim();
-const txt = s => typeof s === 'string' && s.trim().length > 0;
-const pos = n => typeof n === 'number' && Number.isFinite(n) && n > 0;
-const fmt = new Intl.NumberFormat('fr-FR',{maximumSignificantDigits:9});
-const num = n => fmt.format(n);
-const cats = ['Anesthésie et analgésie','Urgences','Antiparasitaires','Anti-infectieux','Anti-inflammatoires','Digestif'];
-const config = window.VETO_DATA;
-const demo = config?.modeDemo !== false;
-const ready = config && Array.isArray(config.fiches);
-const cleanFiches = ready ? config.fiches.filter(d=>d && txt(d.id) && txt(d.molecule) && txt(d.marque) && txt(d.presentation) && Array.isArray(d.protocoles) && (demo ? d.fictif === true : d.fictif === false && d.publie === true)) : [];
-const fiches = cleanFiches.filter(d=>cleanFiches.filter(x=>x.id===d.id).length===1).sort((a,b)=>a.molecule.localeCompare(b.molecule,'fr')||a.presentation.localeCompare(b.presentation,'fr'));
-const protocols = d => d.protocoles.filter(p=>p && txt(p.espece) && txt(p.indication) && txt(p.voie));
-const categoryList = d => Array.isArray(d.categories) ? d.categories.filter(txt) : [];
-const allCats = [...new Set([...cats,...fiches.flatMap(categoryList)])];
-const label = d => [d.molecule,d.marque,d.presentation].join(' · ');
-const protocolLabel = p => [p.espece,p.indication,p.voie,p.phase].filter(txt).join(' · ');
-const concentrationOK = d => d.concentrationVerifiee === true && pos(d.concentrationMgMl);
-const basis = p => p.base==='administration' ? 'par administration' : 'par jour';
-const calculable = p => p.calculAutorise===true && pos(p.doseMgKg) && ['administration','jour'].includes(p.base) && txt(p.source) && txt(p.revuLe) && txt(p.frequence) && pos(p.poidsMinKg) && pos(p.poidsMaxKg) && p.poidsMinKg<=p.poidsMaxKg;
-const setOptions = (select, placeholder, entries) => { select.replaceChildren(new Option(placeholder,''),...entries.map(([value,text])=>new Option(text,value)));select.value='';};
-const notice=$('notice');
-if (!ready || demo) {notice.hidden=false;notice.textContent=ready?'DÉMONSTRATION — données fictives, ne pas utiliser en clinique.':'Impossible de charger medicaments.js. Vérifie le nom, l’emplacement et le contenu du fichier.';}
-let category='';
-function render(){
- const query=clean($('search').value), species=$('species').value;
- const filtered=fiches.filter(d=>(!query||clean(label(d)).includes(query))&&(!category||categoryList(d).includes(category))&&(!species||protocols(d).some(p=>p.espece===species)));
- $('count').textContent=filtered.length ? filtered.length+' fiche'+(filtered.length>1?'s':'') : 'Aucune fiche pour cette sélection.';
- $('results').replaceChildren(...filtered.map(d=>{
-  const b=button('',()=>openDetail(d),'result');
-  b.append(make('strong',d.molecule),make('span',d.marque+' · '+d.presentation),make('small',[...new Set(protocols(d).map(p=>p.espece))].join(' · ')));
-  return b;
- }));
- $('categories').querySelectorAll('button').forEach(b=>b.setAttribute('aria-pressed',String(b.value===category)));
-}
-function show(view){
- $('home').hidden=view!=='home'; $('calculator').hidden=view!=='calculator';
- for(const name of ['home','calculator']) {const b=$('nav-'+name);if(view===name)b.setAttribute('aria-current','page');else b.removeAttribute('aria-current');}
- $(view==='home'?'home-title':'calc-title').focus(); window.scrollTo(0,0);
-}
-function field(parent,name,value){if(txt(value))parent.append(make('p',name+' : '+value));}
-function describe(parent,d,p){
- field(parent,'Présentation',d.presentation);field(parent,'Espèce',p.espece);field(parent,'Indication',p.indication);field(parent,'Voie',p.voie);field(parent,'Phase',p.phase);
- if(calculable(p))field(parent,'Posologie saisie',num(p.doseMgKg)+' mg/kg '+basis(p));else field(parent,'Posologie',p.posologie);
- field(parent,'Fréquence',p.frequence);field(parent,'Durée',p.duree);field(parent,'Limites et précautions',p.limites);
- if(calculable(p))field(parent,'Plage de poids configurée',num(p.poidsMinKg)+' à '+num(p.poidsMaxKg)+' kg');
- if(concentrationOK(d))field(parent,'Concentration renseignée',num(d.concentrationMgMl)+' mg/mL');
- field(parent,'Source',p.source);field(parent,'Date de relecture',p.revuLe);
-}
-function openDetail(d){
- const box=$('detail-content'), title=make('h2',d.molecule);title.id='detail-title';box.replaceChildren(title,make('p',d.marque+' · '+d.presentation,'lead'));
- field(box,'Utilisation',d.utilisation);field(box,'Contre-indications et précautions',d.contreIndications);
- for(const p of protocols(d)){
-  const card=make('section',undefined,'card');card.append(make('h3',protocolLabel(p)));describe(card,d,p);
-  if(calculable(p))card.append(button('Ouvrir ce protocole dans le calculateur',()=>{$('detail').close();$('product').value=d.id;selectProduct();$('protocol').value=String(protocols(d).indexOf(p));refresh(true);show('calculator');$('weight').focus();},'primary'));
-  else card.append(make('p','Consultation uniquement — calcul désactivé.','muted'));
-  box.append(card);
- }
- if(!protocols(d).length)box.append(make('p','Aucun protocole renseigné.'));
- $('detail').showModal();$('detail').scrollTop=0;
-}
-const product=()=>fiches.find(d=>d.id===$('product').value);
-const protocol=d=>$('protocol').value!==''?protocols(d)[Number($('protocol').value)]:null;
-function refresh(clearWeight){
- if(clearWeight)$('weight').value=''; $('answer').textContent=''; $('summary').replaceChildren();
- const d=product(),p=d?protocol(d):null;
- const active=!!(p&&calculable(p));$('submit').disabled=!active;$('weight').disabled=!active;
- if(p){describe($('summary'),d,p);field($('summary'),'Contre-indications et précautions',d.contreIndications);}
- if(d&&!p)$('summary').append(make('p','Sélectionne le protocole à utiliser.'));
-}
-function selectProduct(){
- const d=product();const list=d?protocols(d).flatMap((p,i)=>calculable(p)?[[String(i),protocolLabel(p)]]:[]):[];
- setOptions($('protocol'),list.length?'Choisir un protocole':'Aucun protocole calculable',list);$('protocol').disabled=!list.length;refresh(true);
-}
-$('calc').addEventListener('submit',e=>{
- e.preventDefault();const out=$('answer');out.textContent='';const d=product(),p=d?protocol(d):null;if(!p||!calculable(p))return;
- const raw=$('weight').value.trim();const weight=/^\d+(?:[.,]\d+)?$/.test(raw)?Number(raw.replace(',','.')):NaN;
- if(!pos(weight)){out.textContent='Saisis un poids positif en kg, par exemple 12,5.';return;}
- if(weight<p.poidsMinKg||weight>p.poidsMaxKg){out.textContent='Hors de la plage de poids du protocole : aucun résultat.';return;}
- const mg=weight*p.doseMgKg;const ml=concentrationOK(d)?mg/d.concentrationMgMl:null;
- if(!pos(mg)||(ml!==null&&!pos(ml))){out.textContent='Résultat numérique invalide.';return;}
- out.append(make('strong',(demo?'TEST FICTIF — ':'')+num(mg)+' mg '+basis(p)));
- if(ml!==null)out.append(make('strong',num(ml)+' mL '+basis(p)));
- else out.append(make('span','Pas de conversion en mL : aucune concentration vérifiée renseignée.'));
- out.append(make('small',label(d)+' · '+protocolLabel(p)+' · '+num(weight)+' kg. Valeurs arithmétiques, sans arrondi d’administration.'));
-});
-setOptions($('species'),'Toutes les espèces',[...new Set(fiches.flatMap(d=>protocols(d).map(p=>p.espece)))].sort((a,b)=>a.localeCompare(b,'fr')).map(s=>[s,s]));
-for(const c of ['',...allCats]){const b=button(c||'Toutes les sections',()=>{category=c;render();},'tile');b.value=c;$('categories').append(b);}
-setOptions($('product'),'Choisir une présentation',fiches.filter(d=>protocols(d).some(calculable)).map(d=>[d.id,label(d)]));
-$('search').addEventListener('input',render);$('species').addEventListener('change',render);
-$('product').addEventListener('change',selectProduct);$('protocol').addEventListener('change',()=>refresh(true));$('weight').addEventListener('input',()=>{$('answer').textContent='';});
-$('close').addEventListener('click',()=>$('detail').close());
-$('nav-home').addEventListener('click',()=>{refresh(true);show('home');});$('nav-calculator').addEventListener('click',()=>{$('product').value='';selectProduct();show('calculator');});
-render();selectProduct();
-</script>
-</body></html>
+  <header class="topbar">
+    <div class="topbar__inner">
+      <button class="brand" type="button" data-action="home" aria-label="Retour à l'accueil">
+        <span class="brand__emoji" aria-hidden="true">🩺</span>
+        <span>
+          <strong>VétoPoso</strong>
+          <small>Application vétérinaire</small>
+        </span>
+      </button>
+      <button class="icon-button" type="button" data-action="calculator" aria-label="Ouvrir le calculateur">🧮</button>
+    </div>
+  </header>
+
+  <main class="app-shell">
+    <section id="home-view" class="view" aria-labelledby="home-title">
+      <div class="hero-copy">
+        <p class="eyebrow">🩺 Répertoire clinique personnalisé</p>
+        <h1 id="home-title">Retrouver rapidement une molécule</h1>
+        <p class="muted">Les informations et les protocoles sont ajoutés et vérifiés par vous.</p>
+      </div>
+
+      <div class="search-panel">
+        <label class="search-box" for="search-input">
+          <span class="search-box__emoji" aria-hidden="true">🔎</span>
+          <input id="search-input" type="search" autocomplete="off" placeholder="Rechercher une molécule…" aria-label="Rechercher une molécule">
+          <button id="clear-search" class="search-box__clear hidden" type="button" aria-label="Effacer la recherche">×</button>
+        </label>
+        <div class="species-filter" aria-label="Filtrer par espèce">
+          <span class="filter-label">🐾 Espèce :</span>
+          <button class="filter-chip is-active" type="button" data-species="Toutes">Toutes</button>
+          <button class="filter-chip" type="button" data-species="Chien">🐕 Chien</button>
+          <button class="filter-chip" type="button" data-species="Chat">🐈 Chat</button>
+          <button class="filter-chip" type="button" data-species="NAC">🐇 NAC</button>
+        </div>
+      </div>
+
+      <section id="home-results" class="results-section hidden" aria-live="polite">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Résultats</p>
+            <h2 id="results-title">Molécules trouvées</h2>
+          </div>
+          <button class="text-button" type="button" data-action="home">Réinitialiser</button>
+        </div>
+        <div id="results-list" class="drug-list"></div>
+      </section>
+
+      <section id="categories-section" class="categories-section" aria-labelledby="categories-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">Organisation de votre répertoire</p>
+            <h2 id="categories-title">📂 Sections thérapeutiques</h2>
+          </div>
+          <button class="text-button" type="button" data-action="all-drugs">Voir tout →</button>
+        </div>
+        <div id="category-grid" class="category-grid"></div>
+      </section>
+    </section>
+
+    <section id="category-view" class="view hidden" aria-labelledby="category-title">
+      <div class="page-toolbar">
+        <button class="back-button" type="button" data-action="home">← <span>Accueil</span></button>
+        <span id="category-count" class="count-pill">0</span>
+      </div>
+      <div class="category-heading-card">
+        <span id="category-emoji" class="category-heading-card__emoji" aria-hidden="true">📂</span>
+        <div>
+          <p class="eyebrow">Section thérapeutique</p>
+          <h1 id="category-title">Toutes les fiches</h1>
+        </div>
+      </div>
+      <div id="category-drugs-list" class="drug-list"></div>
+    </section>
+
+    <section id="calculator-view" class="view hidden" aria-labelledby="calculator-title">
+      <div class="page-toolbar">
+        <button class="back-button" type="button" data-action="home">← <span>Accueil</span></button>
+      </div>
+      <div class="section-heading section-heading--calculator">
+        <div>
+          <p class="eyebrow">Calcul uniquement en mg</p>
+          <h1 id="calculator-title">🧮 Calculateur de dose</h1>
+          <p class="muted">Sélectionnez un protocole enregistré, puis saisissez le poids de l’animal.</p>
+        </div>
+      </div>
+
+      <div class="calculator-card">
+        <div class="form-grid">
+          <label class="field">
+            <span>1. Molécule</span>
+            <select id="calculator-drug"></select>
+          </label>
+          <label class="field">
+            <span>2. Espèce</span>
+            <select id="calculator-species" disabled></select>
+          </label>
+          <label class="field field--wide">
+            <span>3. Protocole / effet recherché</span>
+            <select id="calculator-protocol" disabled></select>
+          </label>
+          <label class="field field--wide weight-field">
+            <span>4. Poids de l’animal (kg)</span>
+            <input id="calculator-weight" type="number" inputmode="decimal" min="0" step="0.01" placeholder="Ex. 12,5">
+          </label>
+        </div>
+
+        <div id="calculator-summary" class="protocol-summary muted-box">
+          Sélectionnez une molécule, une espèce et un protocole.
+        </div>
+
+        <div id="calculator-result" class="calculator-result" aria-live="polite">
+          <span class="calculator-result__emoji" aria-hidden="true">⚖️</span>
+          <div>
+            <p class="eyebrow">Résultat</p>
+            <strong id="result-value">—</strong>
+            <span id="result-unit">mg</span>
+            <p id="result-detail" class="calculator-result__detail">La dose apparaîtra ici après la saisie du poids.</p>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav class="bottom-nav" aria-label="Navigation principale">
+    <button class="bottom-nav__item is-active" type="button" data-action="home">
+      <span aria-hidden="true">🏠</span><small>Médicaments</small>
+    </button>
+    <button class="bottom-nav__item" type="button" data-action="calculator">
+      <span aria-hidden="true">🧮</span><small>Calculateur</small>
+    </button>
+  </nav>
+
+  <div id="drug-modal" class="modal hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal__backdrop" data-action="close-modal"></div>
+    <article class="modal__panel">
+      <div class="modal__toolbar">
+        <button class="back-button" type="button" data-action="close-modal">← <span>Retour</span></button>
+        <button class="icon-button icon-button--light" type="button" data-action="close-modal" aria-label="Fermer">×</button>
+      </div>
+      <div id="drug-detail-content" class="drug-detail"></div>
+    </article>
+  </div>
+
+  <div id="toast" class="toast hidden" role="status"></div>
+</body>
+</html>
